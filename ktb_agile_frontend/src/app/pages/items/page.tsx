@@ -280,8 +280,19 @@ export default function ItemList() {
   }, [])
 
   useEffect(() => {
-    if (groupData?.length === 0) setCurrentGroupId(0)
-  }, [groupData])
+    if (groupData?.length !== 0) return
+
+    // 가입한 그룹이 없으면 예전 그룹 값을 모두 지워, 다음 진입 때 쓸모없는 물품 요청을 미리 보내지 않게 합니다.
+    setCurrentGroupId(0)
+    clearItemListSession()
+    const url = new URL(window.location.href)
+    if (url.searchParams.has('groupId')) {
+      url.searchParams.delete('groupId')
+      router.replace(`${url.pathname}${url.search}${url.hash}`, {
+        scroll: false,
+      })
+    }
+  }, [groupData, router])
 
   useEffect(() => {
     // 짐작한 그룹은 가입 여부를 확인한 뒤에만 현재 그룹과 주소에 반영합니다.
