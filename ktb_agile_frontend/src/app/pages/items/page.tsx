@@ -35,6 +35,26 @@ import {
 } from '@/utils/itemListSession'
 import styles from './page.module.css'
 
+const toGroupId = (value: unknown) =>
+  Number.isSafeInteger(value) && (value as number) > 0
+    ? (value as number)
+    : null
+
+/**
+ * 가입 그룹 목록 없이 바로 읽을 수 있는 값으로 보여 줄 그룹을 짐작합니다.
+ * chooseGroupId와 같은 순서(URL → 마지막 목록 → 현재 그룹)이며, 물품 요청을 그룹 조회와 함께 시작하는 데 씁니다.
+ * 가입 여부는 확인하지 않으므로 그룹 목록이 오면 chooseGroupId로 다시 확인해야 합니다.
+ */
+function readHintGroupId() {
+  return (
+    toGroupId(
+      Number(new URLSearchParams(window.location.search).get('groupId')),
+    ) ??
+    toGroupId(readLastItemListSession()?.groupId) ??
+    toGroupId(getCurrentGroupId())
+  )
+}
+
 function chooseGroupId(groups: JoinedGroupOption[]) {
   const requestedGroupId = Number(
     new URLSearchParams(window.location.search).get('groupId'),
@@ -55,12 +75,19 @@ export default function ItemList() {
   // 가입 그룹 조회는 TanStack Query에 맡겨 하단 메뉴(Navbar)와 같은 요청·캐시를 함께 씁니다.
   const { data: groupData, isPending: isLoadingGroups } = useJoinedGroups()
   const joinedGroups = groupData ?? []
+  // 그룹 목록이 오기 전에는 짐작한 그룹으로 물품 조회를 먼저 시작합니다(화면에는 확인 후에만 표시).
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(() =>
-    groupData && typeof window !== 'undefined'
-      ? chooseGroupId(groupData)
-      : null,
+    typeof window === 'undefined'
+      ? null
+      : groupData
+        ? chooseGroupId(groupData)
+        : readHintGroupId(),
   )
+  // 가입 그룹 목록으로 선택 그룹을 확인했는지. 확인 전에는 미리 받은 물품을 그리지 않습니다.
+  const isGroupVerified = groupData !== undefined
+  const verifiedGroupId = isGroupVerified ? selectedGroupId : null
   // 그룹 목록이 새로 도착하면 그 목록 기준으로 선택 그룹을 다시 정합니다.
+  // 짐작한 그룹과 다르면 키가 바뀌어 올바른 그룹으로 다시 조회하고, 짐작한 결과는 쓰지 않습니다.
   const [syncedGroupData, setSyncedGroupData] = useState(groupData)
   if (groupData !== syncedGroupData) {
     setSyncedGroupData(groupData)
@@ -135,26 +162,46 @@ export default function ItemList() {
   )
   const searchHref = `/pages/search?${new URLSearchParams({
     groups: JSON.stringify(joinedGroups),
-    ...(selectedGroupId === null ? {} : { groupId: String(selectedGroupId) }),
+    ...(verifiedGroupId === null ? {} : { groupId: String(verifiedGroupId) }),
   })}`
 
+  // 화면에 들어오기 전부터 캐시에 있던 목록만 위치를 복원합니다.
+  // 그룹 확인 전에 미리 받은 첫 페이지는 새로 받은 목록이므로 이전 스크롤 위치를 적용하지 않습니다.
+  const [listsCachedOnMount] = useState(
+    () =>
+      new Set(
+        queryClient
+          .getQueriesData({ queryKey: itemListKeys.all })
+          .filter(([, cached]) => cached !== undefined)
+          .map(([key]) => JSON.stringify(key)),
+      ),
+  )
   const initialPosition = useMemo(() => {
     const saved = readLastItemListSession()
     const cached = queryClient.getQueryData(queryKey)
     const canRestore = Boolean(
       cached &&
-      saved?.groupId === selectedGroupId &&
+      listsCachedOnMount.has(JSON.stringify(queryKey)) &&
+      saved?.groupId === verifiedGroupId &&
       saved.sort === sort &&
       (saved.itemState ?? null) === itemState,
     )
     return {
-      groupId: selectedGroupId,
+      // 그룹 확인 전에는 저장 위치를 건드리지 않습니다(chooseGroupId가 마지막 목록 그룹을 읽어야 합니다).
+      groupId: verifiedGroupId,
       sort,
       itemState,
       scrollY: canRestore && saved ? saved.scrollY : 0,
       discardSaved: Boolean(saved && !canRestore),
     }
-  }, [selectedGroupId, queryClient, queryKey, sort, itemState])
+  }, [
+    verifiedGroupId,
+    listsCachedOnMount,
+    queryClient,
+    queryKey,
+    sort,
+    itemState,
+  ])
   useLayoutEffect(() => {
     if (initialPosition.groupId === null) return
     if (initialPosition.discardSaved) clearItemListSession()
@@ -237,9 +284,10 @@ export default function ItemList() {
   }, [groupData])
 
   useEffect(() => {
-    if (selectedGroupId === null) return
+    // 짐작한 그룹은 가입 여부를 확인한 뒤에만 현재 그룹과 주소에 반영합니다.
+    if (verifiedGroupId === null) return
 
-    const groupId = selectedGroupId
+    const groupId = verifiedGroupId
     setCurrentGroupId(groupId)
     const url = new URL(window.location.href)
     if (url.searchParams.get('groupId') !== String(groupId)) {
@@ -248,7 +296,7 @@ export default function ItemList() {
         scroll: false,
       })
     }
-  }, [selectedGroupId, router])
+  }, [verifiedGroupId, router])
 
   // 정렬이나 필터를 바꾸면 저장된 위치를 버리고 해당 목록의 첫 페이지부터 다시 조회합니다.
   const changeList = (nextSort: ItemSort, nextItemState: ItemState | null) => {
@@ -406,7 +454,8 @@ export default function ItemList() {
             <Loading progress={isRefreshing ? undefined : pullProgress} />
           </div>
         )}
-        {isError && (!data || isPlaceholderData) && (
+        {/* 짐작한 그룹 요청의 오류(가입하지 않은 그룹 등)는 확인 전이라 표시하지 않습니다. */}
+        {isGroupVerified && isError && (!data || isPlaceholderData) && (
           <button type="button" onClick={() => void refetch()}>
             목록 다시 불러오기
           </button>
@@ -420,7 +469,7 @@ export default function ItemList() {
         isLoadingItems ||
         (selectedGroup && items.length > 0) ? (
           <ItemCardList
-            key={`${selectedGroupId}-${sort}`}
+            key={`${verifiedGroupId}-${sort}`}
             className={styles.itemList}
             isLoading={isLoadingGroups || isLoadingItems}
             isLoadingMore={isFetchingNextPage && hasNextPage}
