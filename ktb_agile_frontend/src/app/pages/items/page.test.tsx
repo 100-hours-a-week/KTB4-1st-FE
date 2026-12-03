@@ -137,6 +137,13 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
+// 가입 그룹 조회와 물품 조회의 순서는 정해져 있지 않으므로 물품 요청만 골라 확인합니다.
+const itemCalls = (get: { mock: { calls: unknown[][] } }) =>
+  get.mock.calls.filter(([url]) => url !== '/bff/me/groups') as [
+    string,
+    { params?: Record<string, unknown> } | undefined,
+  ][]
+
 async function showList(nextCursor: string | null = 'page-2') {
   const get = vi
     .spyOn(axios, 'get')
@@ -404,7 +411,7 @@ it('캐시된 카드를 이미지 대기 없이 표시하고 첫 화면이 그�
   saveItemListSession({ groupId: 1, sort: 'latest', scrollY: 500 })
   seed(1, [page(items, 'page-2')])
   client.setQueryData(
-    ['joined-groups', 'test-token'],
+    ['me', 'groups', 'test-token'],
     [{ groupId: 1, groupName: '테스트 그룹' }],
   )
   let restoreFrame: FrameRequestCallback | undefined
@@ -434,10 +441,21 @@ it('캐시된 카드를 이미지 대기 없이 표시하고 첫 화면이 그�
 
 it('창에 다시 포커스하면 다른 사용자가 바꾼 물품 상태도 재조회한다', async () => {
   const get = await showList(null)
-  get.mockResolvedValueOnce(
-    page(
-      [{ ...makeItems(1, 1)[0], title: '교환 완료', itemState: 'UNAVAILABLE' }],
-      null,
+  // 포커스하면 가입 그룹(하단 메뉴와 공유하는 쿼리)도 함께 재조회하므로 주소로 응답을 나눕니다.
+  get.mockImplementation((url) =>
+    Promise.resolve(
+      url === '/bff/me/groups'
+        ? groups()
+        : page(
+            [
+              {
+                ...makeItems(1, 1)[0],
+                title: '교환 완료',
+                itemState: 'UNAVAILABLE',
+              },
+            ],
+            null,
+          ),
     ),
   )
   await act(async () => {
@@ -580,7 +598,7 @@ it('인기순 상세에서 돌아오면 정렬과 누적 목록, 스크롤을 �
     behavior: 'instant',
   })
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
-  expect(String(get.mock.calls[0][0])).toMatch(/\/items\/recommendations$/)
+  expect(String(itemCalls(get)[0][0])).toMatch(/\/items\/recommendations$/)
 })
 
 it('인기순 캐시가 없으면 정렬만 복원하고 이전 스크롤 대신 첫 페이지를 표시한다', async () => {
@@ -719,7 +737,7 @@ it('필터를 켠 상세에서 돌아오면 필터와 누적 목록, 스크롤�
     behavior: 'instant',
   })
   await waitFor(() => expect(get).toHaveBeenCalledTimes(2))
-  expect(get.mock.calls[0][1]?.params).toEqual({
+  expect(itemCalls(get)[0][1]?.params).toEqual({
     itemState: 'AVAILABLE',
     size: 20,
   })
