@@ -11,8 +11,6 @@ import {
   useState,
   type MouseEvent,
 } from 'react'
-import axios from 'axios'
-import { apiClient } from '@/config/apiClient'
 import Navbar from '@/components/common/navbar/Navbar'
 import ChatbotButton from '@/components/common/chatbot/ChatbotButton'
 import FloatingInquiryButton from '@/components/common/inquiry/FloatingInquiryButton'
@@ -24,6 +22,8 @@ import NotificationModal from '@/components/common/modal/NotificationModal'
 import { useElasticPull } from '@/hooks/useElasticPull'
 import { useQueryClient } from '@tanstack/react-query'
 import { itemListKeys, useItemList } from '@/queries/itemList'
+import { useJoinedGroups } from '@/queries/joinedGroups'
+import type { JoinedGroupOption } from '@/types/group'
 import type { ItemSort, ItemState } from '@/types/item'
 import { getCurrentGroupId, setCurrentGroupId } from '@/utils/currentGroup'
 import {
@@ -34,24 +34,8 @@ import {
   type ItemListSnapshot,
 } from '@/utils/itemListSession'
 import styles from './page.module.css'
-import { getAccessToken, getCurrentUserId } from '@/utils/tokenStore'
 
-type JoinedGroup = {
-  groupId: number
-  groupName: string
-}
-
-type GroupListResponse = {
-  data: {
-    groups: JoinedGroup[]
-  }
-}
-
-function getJoinedGroupCacheKey() {
-  return ['joined-groups', getCurrentUserId() ?? getAccessToken()] as const
-}
-
-function chooseGroupId(groups: JoinedGroup[]) {
+function chooseGroupId(groups: JoinedGroupOption[]) {
   const requestedGroupId = Number(
     new URLSearchParams(window.location.search).get('groupId'),
   )
@@ -68,17 +52,20 @@ function chooseGroupId(groups: JoinedGroup[]) {
 
 export default function ItemList() {
   const queryClient = useQueryClient()
-  const groupCacheKey = useMemo(() => getJoinedGroupCacheKey(), [])
-  const cachedGroups = queryClient.getQueryData<JoinedGroup[]>(groupCacheKey)
-  const [joinedGroups, setJoinedGroups] = useState<JoinedGroup[]>(
-    () => cachedGroups ?? [],
-  )
+  // 가입 그룹 조회는 TanStack Query에 맡겨 하단 메뉴(Navbar)와 같은 요청·캐시를 함께 씁니다.
+  const { data: groupData, isPending: isLoadingGroups } = useJoinedGroups()
+  const joinedGroups = groupData ?? []
   const [selectedGroupId, setSelectedGroupId] = useState<number | null>(() =>
-    cachedGroups && typeof window !== 'undefined'
-      ? chooseGroupId(cachedGroups)
+    groupData && typeof window !== 'undefined'
+      ? chooseGroupId(groupData)
       : null,
   )
-  const [isLoadingGroups, setIsLoadingGroups] = useState(!cachedGroups)
+  // 그룹 목록이 새로 도착하면 그 목록 기준으로 선택 그룹을 다시 정합니다.
+  const [syncedGroupData, setSyncedGroupData] = useState(groupData)
+  if (groupData !== syncedGroupData) {
+    setSyncedGroupData(groupData)
+    if (groupData) setSelectedGroupId(chooseGroupId(groupData))
+  }
   const snapshotRef = useRef<ItemListSnapshot | null>(null)
   const leavingRef = useRef(false)
   const restoringRef = useRef(true)
@@ -243,46 +230,11 @@ export default function ItemList() {
 
   useEffect(() => {
     removeLegacySnapshots()
-    const controller = new AbortController()
+  }, [])
 
-    async function fetchJoinedGroups() {
-      try {
-        const response = await apiClient.get<GroupListResponse>(
-          '/bff/me/groups',
-          {
-            headers: {
-              Accept: 'application/json',
-            },
-            signal: controller.signal,
-          },
-        )
-        const groups = response.data.data.groups.map(
-          ({ groupId, groupName }) => ({
-            groupId,
-            groupName,
-          }),
-        )
-
-        if (controller.signal.aborted) return
-        queryClient.setQueryData(groupCacheKey, groups)
-        setJoinedGroups(groups)
-        setSelectedGroupId(chooseGroupId(groups))
-        if (groups.length === 0) setCurrentGroupId(0)
-      } catch (error) {
-        if (!axios.isCancel(error)) {
-          console.error(error)
-        }
-      } finally {
-        if (!controller.signal.aborted) {
-          setIsLoadingGroups(false)
-        }
-      }
-    }
-
-    fetchJoinedGroups()
-
-    return () => controller.abort()
-  }, [queryClient, groupCacheKey])
+  useEffect(() => {
+    if (groupData?.length === 0) setCurrentGroupId(0)
+  }, [groupData])
 
   useEffect(() => {
     if (selectedGroupId === null) return
