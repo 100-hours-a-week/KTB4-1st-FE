@@ -885,3 +885,22 @@ it('짐작할 그룹이 없으면 그룹 목록을 기다린 뒤 첫 그룹으�
   expect(itemCalls(get)).toHaveLength(1)
   expect(itemCalls(get)[0][0]).toContain('/groups/3/items')
 })
+
+it('가입한 그룹이 없으면 주소와 마지막 목록에 남은 예전 그룹 값을 지운다', async () => {
+  window.history.replaceState(null, '', '/pages/items?groupId=9&from=home')
+  saveItemListSession({ groupId: 9, sort: 'latest', scrollY: 500 })
+  vi.spyOn(axios, 'get').mockImplementation((url) =>
+    Promise.resolve(
+      url === '/bff/me/groups' ? groups([]) : page(makeItems(900, 3), null),
+    ),
+  )
+  render(<ItemList />)
+  await screen.findByText('그룹에 가입하지 않았습니다.')
+  await waitFor(() =>
+    expect(router.replace).toHaveBeenCalledWith('/pages/items?from=home', {
+      scroll: false,
+    }),
+  )
+  expect(readLastItemListSession()).toBeNull()
+  expect(screen.queryByText('물품 900')).toBeNull()
+})
