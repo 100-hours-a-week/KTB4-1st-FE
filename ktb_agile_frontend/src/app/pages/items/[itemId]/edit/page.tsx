@@ -22,7 +22,7 @@ import type {
   ItemRegisterFormValues,
   SelectedImage,
 } from '@/types/item'
-import type { JoinedGroupOption } from '@/types/group'
+import { useJoinedGroups } from '@/queries/joinedGroups'
 import styles from '../../register/page.module.css'
 import { getAccessTokenOrRedirect } from '@/utils/auth'
 
@@ -35,7 +35,11 @@ export default function ItemEditPage() {
   const [modalMessage, setModalMessage] = useState<string | null>(null)
   const [initialImages, setInitialImages] = useState<SelectedImage[]>([])
   const [isSubmitting, setIsSubmitting] = useState(false)
-  const [groups, setGroups] = useState<JoinedGroupOption[]>([])
+  // 가입 그룹은 하단 메뉴와 같은 쿼리를 써서 이미 받아 둔 목록을 다시 조회하지 않습니다.
+  const { data: groups, isError: isGroupError } = useJoinedGroups()
+  const shownMessage =
+    modalMessage ??
+    (isGroupError && !groups ? ITEM_ERRORS.EDIT_LOAD_FAILED : null)
 
   useEffect(() => {
     let isMounted = true
@@ -47,18 +51,12 @@ export default function ItemEditPage() {
         const headers = {
           Accept: 'application/json',
         }
-        const [itemResponse, groupResponse] = await Promise.all([
-          apiClient.get<ItemDetailResponse>(`${API_BASE_URL}/items/${itemId}`, {
-            headers,
-          }),
-          apiClient.get<{ data: { groups: JoinedGroupOption[] } }>(
-            '/bff/me/groups',
-            { headers: { Accept: 'application/json' } },
-          ),
-        ])
+        const itemResponse = await apiClient.get<ItemDetailResponse>(
+          `${API_BASE_URL}/items/${itemId}`,
+          { headers },
+        )
         if (!isMounted) return
         const item = itemResponse.data.data
-        setGroups(groupResponse.data.data.groups)
         setInitialImages(
           item.images
             .toSorted(
@@ -183,7 +181,7 @@ export default function ItemEditPage() {
         <h1>물건 수정</h1>
       </header>
 
-      {initialValues && (
+      {initialValues && groups && (
         <ItemRegisterForm
           key={itemId}
           initialValues={initialValues}
@@ -198,11 +196,11 @@ export default function ItemEditPage() {
         />
       )}
 
-      {modalMessage && (
+      {shownMessage && (
         <ModalDefault
-          message={modalMessage}
+          message={shownMessage}
           onConfirm={() => {
-            if (!initialValues) {
+            if (!initialValues || !groups) {
               router.replace('/pages/items')
               return
             }

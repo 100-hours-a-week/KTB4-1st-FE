@@ -2,9 +2,9 @@
 
 import { ITEM_ERRORS } from '@/constants/errors/item'
 import { GROUP_ERRORS } from '@/constants/errors/group'
-import { Suspense, useEffect, useState } from 'react'
-import axios from 'axios'
+import { Suspense, useState } from 'react'
 import { apiClient } from '@/config/apiClient'
+import { useJoinedGroups } from '@/queries/joinedGroups'
 import { useQueryClient } from '@tanstack/react-query'
 import { itemListKeys } from '@/queries/itemList'
 import { API_BASE_URL } from '@/config/api'
@@ -19,44 +19,28 @@ import {
 import { uploadImagesToS3 } from '@/utils/itemImageUpload'
 import type { ItemRegisterFormValues } from '@/types/item'
 import styles from './page.module.css'
-import type { JoinedGroupOption } from '@/types/group'
 import { getAccessTokenOrRedirect } from '@/utils/auth'
 
 function ItemRegisterContent() {
-  const [groups, setGroups] = useState<JoinedGroupOption[]>([])
-  const [isLoadingGroups, setIsLoadingGroups] = useState(true)
+  // 그룹 확인(GroupRequiredGuard)과 같은 쿼리를 써서 진입 시 그룹을 다시 조회하지 않습니다.
+  const {
+    data: groupData,
+    isPending: isLoadingGroups,
+    isError: isGroupError,
+  } = useJoinedGroups()
+  const groups = groupData ?? []
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [modalMessage, setModalMessage] = useState<string | null>(null)
+  const [isGroupErrorClosed, setIsGroupErrorClosed] = useState(false)
   const router = useRouter()
   const queryClient = useQueryClient()
   const searchParams = useSearchParams()
   const requestedGroupId = Number(searchParams.get('groupId'))
-
-  useEffect(() => {
-    const controller = new AbortController()
-    async function loadGroups() {
-      try {
-        const response = await apiClient.get<{
-          data: { groups: JoinedGroupOption[] }
-        }>('/bff/me/groups', {
-          headers: {
-            Accept: 'application/json',
-          },
-          signal: controller.signal,
-        })
-        setGroups(response.data.data.groups)
-      } catch (error) {
-        if (!axios.isCancel(error)) {
-          console.error(error)
-          setModalMessage(GROUP_ERRORS.GROUP_LIST_LOAD_FAILED)
-        }
-      } finally {
-        if (!controller.signal.aborted) setIsLoadingGroups(false)
-      }
-    }
-    void loadGroups()
-    return () => controller.abort()
-  }, [])
+  const shownMessage =
+    modalMessage ??
+    (isGroupError && !groupData && !isGroupErrorClosed
+      ? GROUP_ERRORS.GROUP_LIST_LOAD_FAILED
+      : null)
 
   async function handleItemSubmit(
     values: ItemRegisterFormValues,
@@ -146,10 +130,11 @@ function ItemRegisterContent() {
           가입한 그룹이 없습니다. <a href="/pages/groups">그룹 가입하기</a>
         </p>
       )}
-      {modalMessage !== null && (
+      {shownMessage !== null && (
         <ModalDefault
-          message={modalMessage}
+          message={shownMessage}
           onConfirm={function closeModal() {
+            if (modalMessage === null) setIsGroupErrorClosed(true)
             setModalMessage(null)
           }}
         />
