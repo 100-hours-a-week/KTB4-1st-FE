@@ -114,7 +114,11 @@ export function useItemList(
     getNextPageParam: (lastPage) =>
       lastPage.hasNext && lastPage.nextCursor ? lastPage.nextCursor : undefined,
     // 정렬·필터를 바꿔 키가 달라져도 새 목록이 올 때까지 이전 목록을 그대로 보여 줍니다.
-    placeholderData: keepPreviousData,
+    // 그룹이 바뀐 경우(짐작한 그룹이 틀렸거나 그룹을 전환)에는 다른 그룹 물품을 보여 주지 않습니다.
+    placeholderData: (previousData, previousQuery) =>
+      previousQuery?.queryKey[1] === groupId
+        ? keepPreviousData(previousData)
+        : undefined,
     staleTime: 0,
     gcTime: 30 * 60 * 1000,
     refetchOnMount: 'always',
