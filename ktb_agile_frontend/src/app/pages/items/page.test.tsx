@@ -6,7 +6,7 @@ import {
   screen,
   waitFor,
 } from '@testing-library/react'
-import axios from 'axios'
+import axios, { AxiosError } from 'axios'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import ItemList from './page'
 import {
@@ -29,8 +29,10 @@ vi.mock('@/config/apiClient', async () => ({
 
 const router = vi.hoisted(() => ({ replace: vi.fn() }))
 vi.mock('next/navigation', () => ({ useRouter: () => router }))
+// 테스트마다 현재 그룹(세션 저장값)을 바꿀 수 있게 합니다. 0은 저장된 값이 없다는 뜻입니다.
+const currentGroup = vi.hoisted(() => ({ id: 1 }))
 vi.mock('@/utils/currentGroup', () => ({
-  getCurrentGroupId: () => 1,
+  getCurrentGroupId: () => currentGroup.id,
   setCurrentGroupId: vi.fn(),
 }))
 vi.mock('@/components/common/navbar/Navbar', () => ({ default: () => null }))
@@ -101,6 +103,8 @@ const groups = (ids = [1]) => ({
 })
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  currentGroup.id = 1
+  router.replace.mockClear()
   window.history.replaceState(null, '', '/pages/items')
   Object.defineProperty(window, 'scrollY', { configurable: true, value: 0 })
   vi.spyOn(window, 'scrollTo').mockImplementation(
@@ -783,4 +787,101 @@ it('필터를 바꾸는 동안 로딩 문구 대신 이전 목록을 유지하�
   await screen.findByText('물품 101')
   expect(screen.queryByText('물품 1')).toBeNull()
   expect(screen.queryByText('로딩 중 ...')).toBeNull()
+})
+
+// 가입 그룹 응답을 원하는 때에 보내도록 대기 중인 요청을 만듭니다.
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  const promise = new Promise<T>((onResolve, onReject) => {
+    resolve = onResolve
+    reject = onReject
+  })
+  return { promise, resolve, reject }
+}
+
+it('짐작할 그룹이 있으면 그룹 조회를 기다리지 않고 물품 조회를 함께 시작하고, 가입을 확인한 뒤에 표시한다', async () => {
+  window.history.replaceState(null, '', '/pages/items?groupId=1')
+  const groupResponse = deferred<ReturnType<typeof groups>>()
+  const get = vi.spyOn(axios, 'get').mockImplementation((url) => {
+    if (url === '/bff/me/groups') return groupResponse.promise
+    return Promise.resolve(page(makeItems(1, 20), null))
+  })
+  render(<ItemList />)
+  await waitFor(() => expect(itemCalls(get)).toHaveLength(1))
+  expect(itemCalls(get)[0][0]).toContain('/groups/1/items')
+  // 물품 응답이 먼저 와도 그룹 확인 전에는 그리지 않습니다.
+  await act(async () => {})
+  expect(screen.queryByText('물품 1')).toBeNull()
+
+  await act(async () => groupResponse.resolve(groups([1, 2])))
+  await screen.findByText('물품 20')
+  // 짐작이 맞았으므로 받은 결과를 그대로 쓰고 다시 조회하지 않습니다.
+  expect(itemCalls(get)).toHaveLength(1)
+})
+
+it('짐작한 그룹이 가입 목록에 없으면 받은 물품을 버리고 가입 그룹으로 다시 조회한 뒤 주소를 고친다', async () => {
+  window.history.replaceState(null, '', '/pages/items?groupId=9')
+  const groupResponse = deferred<ReturnType<typeof groups>>()
+  const joinedGroupItems = deferred<ReturnType<typeof page>>()
+  const get = vi.spyOn(axios, 'get').mockImplementation((url) => {
+    if (url === '/bff/me/groups') return groupResponse.promise
+    if (String(url).includes('/groups/9/'))
+      return Promise.resolve(page(makeItems(900, 3), null))
+    return joinedGroupItems.promise
+  })
+  render(<ItemList />)
+  await waitFor(() => expect(itemCalls(get)).toHaveLength(1))
+  expect(itemCalls(get)[0][0]).toContain('/groups/9/items')
+
+  await act(async () => groupResponse.resolve(groups([1])))
+  await waitFor(() => expect(itemCalls(get)).toHaveLength(2))
+  expect(itemCalls(get)[1][0]).toContain('/groups/1/items')
+  // 올바른 그룹의 응답을 기다리는 동안에도 짐작한 그룹의 물품은 보이지 않습니다.
+  expect(screen.queryByText('물품 900')).toBeNull()
+
+  await act(async () => joinedGroupItems.resolve(page(makeItems(1, 3), null)))
+  await screen.findByText('물품 3')
+  expect(screen.queryByText('물품 900')).toBeNull()
+  expect(router.replace).toHaveBeenCalledWith('/pages/items?groupId=1', {
+    scroll: false,
+  })
+})
+
+it('짐작한 그룹 요청이 실패해도 오류를 보여 주지 않고 가입 그룹 목록을 표시한다', async () => {
+  window.history.replaceState(null, '', '/pages/items?groupId=9')
+  const groupResponse = deferred<ReturnType<typeof groups>>()
+  const forbidden = new AxiosError('Forbidden', 'ERR_BAD_REQUEST')
+  const get = vi.spyOn(axios, 'get').mockImplementation((url) => {
+    if (url === '/bff/me/groups') return groupResponse.promise
+    if (String(url).includes('/groups/9/')) return Promise.reject(forbidden)
+    return Promise.resolve(page(makeItems(1, 3), null))
+  })
+  render(<ItemList />)
+  await waitFor(() => expect(itemCalls(get)).toHaveLength(1))
+  await act(async () => {})
+
+  await act(async () => groupResponse.resolve(groups([1])))
+  await screen.findByText('물품 3')
+  expect(screen.queryByText('목록 다시 불러오기')).toBeNull()
+})
+
+it('짐작할 그룹이 없으면 그룹 목록을 기다린 뒤 첫 그룹으로 조회한다', async () => {
+  currentGroup.id = 0
+  const groupResponse = deferred<ReturnType<typeof groups>>()
+  const get = vi.spyOn(axios, 'get').mockImplementation((url) => {
+    if (url === '/bff/me/groups') return groupResponse.promise
+    return Promise.resolve(page(makeItems(300, 3), null))
+  })
+  render(<ItemList />)
+  await waitFor(() =>
+    expect(get).toHaveBeenCalledWith('/bff/me/groups', expect.anything()),
+  )
+  await act(async () => {})
+  expect(itemCalls(get)).toHaveLength(0)
+
+  await act(async () => groupResponse.resolve(groups([3, 4])))
+  await screen.findByText('물품 302')
+  expect(itemCalls(get)).toHaveLength(1)
+  expect(itemCalls(get)[0][0]).toContain('/groups/3/items')
 })
