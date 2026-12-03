@@ -2,6 +2,7 @@
 
 import { ITEM_ERRORS } from '@/constants/errors/item'
 import axios from 'axios'
+import { apiClient } from '@/config/apiClient'
 import { useQueryClient } from '@tanstack/react-query'
 import { findCachedListThumbnail, itemListKeys } from '@/queries/itemList'
 import { useParams, useRouter } from 'next/navigation'
@@ -11,10 +12,7 @@ import LikeButton from '@/components/item/like/LikeButton'
 import ItemDetailImageContainer from '@/components/item/ItemDetailImageContainer'
 import { API_BASE_URL } from '@/config/api'
 import type { ItemDetail, ItemDetailResponse } from '@/types/item'
-import {
-  getUserIdFromAccessToken,
-  getAccessTokenOrRedirect,
-} from '@/utils/auth'
+import { getAccessTokenOrRedirect } from '@/utils/auth'
 import { getItemStateLabel } from '@/utils/item'
 import {
   forgetItemDetailImage,
@@ -22,6 +20,7 @@ import {
 } from '@/utils/itemDetailPreview'
 import { formatLastTime } from '@/utils/date'
 import styles from './page.module.css'
+import { getCurrentUserId } from '@/utils/tokenStore'
 
 export default function ItemDetailsPage() {
   const { itemId } = useParams<{ itemId: string }>()
@@ -52,11 +51,10 @@ export default function ItemDetailsPage() {
 
     const loadItemDetails = async () => {
       try {
-        const response = await axios.get<ItemDetailResponse>(
+        const response = await apiClient.get<ItemDetailResponse>(
           `${API_BASE_URL}/items/${itemId}`,
           {
             headers: {
-              Authorization: `Bearer ${accessToken}`,
               Accept: 'application/json',
             },
           },
@@ -65,9 +63,7 @@ export default function ItemDetailsPage() {
 
         if (isMounted) {
           setItem(itemDetails)
-          setIsOwner(
-            itemDetails.owner.userId === getUserIdFromAccessToken(accessToken),
-          )
+          setIsOwner(itemDetails.owner.userId === getCurrentUserId())
         }
       } catch (error) {
         if (!isMounted) return
@@ -102,9 +98,8 @@ export default function ItemDetailsPage() {
     setIsDeleting(true)
 
     try {
-      await axios.delete(`${API_BASE_URL}/items/${item.itemId}`, {
+      await apiClient.delete(`${API_BASE_URL}/items/${item.itemId}`, {
         headers: {
-          Authorization: `Bearer ${accessToken}`,
           Accept: 'application/json',
         },
       })

@@ -3,7 +3,8 @@ import { CHAT_ERRORS } from '@/constants/errors/chat'
 import { Client, type IMessage, type StompSubscription } from '@stomp/stompjs'
 import { useEffect, useRef, useState } from 'react'
 import { API_BASE_URL } from '@/config/api'
-import axios from 'axios'
+import { apiClient } from '@/config/apiClient'
+import { getAccessToken } from '@/utils/tokenStore'
 
 type ChatRoomSocketMessage = Pick<
   ChatMessageDto,
@@ -56,7 +57,7 @@ export function useChatRoomSocket({
   useEffect(() => {
     if (!enabled) return
 
-    const token = window.sessionStorage.getItem('accessToken')
+    const token = getAccessToken()
     const roomId = Number(chatRoomId)
     if (!token || !Number.isSafeInteger(roomId) || roomId < 1) return
 
@@ -65,10 +66,10 @@ export function useChatRoomSocket({
       beforeConnect: async () => {
         try {
           // HTTP 인증 요청에서 401을 처리한 뒤 최신 토큰으로 연결합니다.
-          await axios.get('/bff/me/groups', {
+          await apiClient.get('/bff/me/groups', {
             headers: { Accept: 'application/json' },
           })
-          const latestToken = window.sessionStorage.getItem('accessToken')
+          const latestToken = getAccessToken()
           if (!latestToken) {
             await client.deactivate()
             return
