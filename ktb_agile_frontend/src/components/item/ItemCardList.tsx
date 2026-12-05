@@ -28,6 +28,7 @@ export default function ItemCardList({
         <div
           ref={index === Math.max(0, items.length - 7) ? triggerRef : undefined}
           key={item.itemId}
+          className={styles.cardSlot}
         >
           <ItemCard item={item} />
         </div>
