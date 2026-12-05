@@ -116,3 +116,11 @@ it('카드 JSX를 재사용하는 중에도 좋아요 버튼의 자체 상태는
   ).toBe('true')
   expect(dateUtils.formatLastTime).toHaveBeenCalledTimes(1)
 })
+
+it('카드마다 화면 밖 계산을 건너뛰는 칸으로 감싼다', () => {
+  render(list([item(1), item(2)]))
+
+  for (const card of screen.getAllByRole('article')) {
+    expect(card.parentElement?.className).toContain('cardSlot')
+  }
+})
