@@ -15,6 +15,17 @@
   }
 }
 
+/*
+ * 화면 밖 카드는 화면 가까이 올 때까지 스타일·레이아웃·페인트 계산을 건너뜁니다.
+ * 첫 페이지 20개 중 화면에 보이는 4~5개만 바로 계산해 첫 화면 작업을 줄입니다.
+ * contain-intrinsic-size는 건너뛴 카드의 자리 높이입니다(카드 실측 약 162px).
+ * auto를 붙여 한 번 그린 카드는 실제 높이를 기억하므로, 스크롤바 흔들림과 스크롤 위치 복원 오차를 줄입니다.
+ */
+.cardSlot {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 162px;
+}
+
 .loading {
   display: flex;
   flex: 1;
