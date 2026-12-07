@@ -25,6 +25,7 @@ import { useElasticPull } from '@/hooks/useElasticPull'
 import { useQueryClient } from '@tanstack/react-query'
 import { itemListKeys, useItemList } from '@/queries/itemList'
 import { useJoinedGroups } from '@/queries/joinedGroups'
+import { startItemListRequests } from '@/queries/itemListEarlyRequests'
 import type { JoinedGroupOption } from '@/types/group'
 import type { ItemSort, ItemState } from '@/types/item'
 import { getCurrentGroupId, setCurrentGroupId } from '@/utils/currentGroup'
@@ -67,6 +68,10 @@ function readHintGroupId() {
     toGroupId(getCurrentGroupId())
   )
 }
+
+// 이 파일이 실행되는 순간(페이지를 그리기 전) 그룹·물품 첫 요청을 시작합니다.
+// 페이지는 처음에 같은 그룹(readHintGroupId)·정렬·필터로 조회하므로 그 결과를 이어받습니다.
+startItemListRequests(readHintGroupId)
 
 function chooseGroupId(groups: JoinedGroupOption[]) {
   const requestedGroupId = Number(
