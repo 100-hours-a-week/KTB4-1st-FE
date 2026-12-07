@@ -3,6 +3,8 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -19,7 +21,6 @@ import ItemCardList from '@/components/item/ItemCardList'
 import ItemAvailableFilterButton from '@/components/item/ItemAvailableFilterButton'
 import ItemSortDropdown from '@/components/item/ItemSortDropdown'
 import Loading from '@/components/common/Loading'
-import NotificationModal from '@/components/common/modal/NotificationModal'
 import { useElasticPull } from '@/hooks/useElasticPull'
 import { useQueryClient } from '@tanstack/react-query'
 import { itemListKeys, useItemList } from '@/queries/itemList'
@@ -35,6 +36,17 @@ import {
   type ItemListSnapshot,
 } from '@/utils/itemListSession'
 import styles from './page.module.css'
+
+// 알림 모달은 종 버튼을 눌러야 쓰므로 첫 화면 JS에서 뺍니다.
+// 불러오는 함수를 하나로 두어야 미리 받은 파일을 그대로 씁니다.
+// import()를 따로 쓰면 같은 내용의 파일이 두 개 생겨 두 번 받습니다.
+const loadNotificationModal = () =>
+  import('@/components/common/modal/NotificationModal')
+const NotificationModal = lazy(loadNotificationModal)
+// 종 버튼을 누르려는 순간 미리 받아, 눌렀을 때 바로 뜨게 합니다.
+function preloadNotificationModal() {
+  void loadNotificationModal()
+}
 
 const toGroupId = (value: unknown) =>
   Number.isSafeInteger(value) && (value as number) > 0
@@ -435,6 +447,9 @@ export default function ItemList() {
               aria-haspopup="dialog"
               aria-expanded={isNotificationModalOpen}
               onClick={() => setNotificationModalOpen(true)}
+              onTouchStart={preloadNotificationModal}
+              onMouseEnter={preloadNotificationModal}
+              onFocus={preloadNotificationModal}
             >
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
@@ -518,7 +533,9 @@ export default function ItemList() {
       </div>
       <Navbar />
       {isNotificationModalOpen && (
-        <NotificationModal onClose={() => setNotificationModalOpen(false)} />
+        <Suspense fallback={null}>
+          <NotificationModal onClose={() => setNotificationModalOpen(false)} />
+        </Suspense>
       )}
       <FloatingInquiryButton />
       <ChatbotButton />
