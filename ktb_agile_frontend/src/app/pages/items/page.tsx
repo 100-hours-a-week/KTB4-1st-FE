@@ -12,6 +12,7 @@ import {
   type MouseEvent,
 } from 'react'
 import Navbar from '@/components/common/navbar/Navbar'
+import IntentPrefetchLink from '@/components/common/IntentPrefetchLink'
 import ChatbotButton from '@/components/common/chatbot/ChatbotButton'
 import FloatingInquiryButton from '@/components/common/inquiry/FloatingInquiryButton'
 import ItemCardList from '@/components/item/ItemCardList'
@@ -415,7 +416,8 @@ export default function ItemList() {
             </Link>
           )}
           <div className={styles.headerActions}>
-            <Link
+            {/* 첫 화면에 항상 보이는 버튼이라, 누르려는 순간에만 검색 페이지를 미리 받습니다. */}
+            <IntentPrefetchLink
               className={styles.iconButton}
               href={searchHref}
               aria-label="물품 검색"
@@ -424,7 +426,7 @@ export default function ItemList() {
                 <circle cx="10.8" cy="10.8" r="6.8" />
                 <path d="m16 16 4.5 4.5" />
               </svg>
-            </Link>
+            </IntentPrefetchLink>
             <button
               className={styles.iconButton}
               type="button"

@@ -1,8 +1,8 @@
 'use client'
 
-import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useState, type ReactNode } from 'react'
+import IntentPrefetchLink from '@/components/common/IntentPrefetchLink'
 import RegisterIcon from '@/components/common/icons/RegisterIcon'
 import { useHasJoinedGroup } from '@/queries/joinedGroups'
 import styles from './Navbar.module.css'
@@ -107,7 +107,8 @@ export default function Navbar() {
 
           return (
             <li className={styles.navItem} key={item.id}>
-              <Link
+              {/* 첫 화면에 항상 보이는 메뉴라, 누르려는 순간에만 페이지를 미리 받습니다. */}
+              <IntentPrefetchLink
                 className={`${styles.navLink} ${isActive ? styles.active : ''}`}
                 href={item.href}
                 scroll={item.id === 'home' ? false : undefined}
@@ -115,7 +116,7 @@ export default function Navbar() {
               >
                 <span className={styles.icon}>{item.icon}</span>
                 <span className={styles.label}>{item.label}</span>
-              </Link>
+              </IntentPrefetchLink>
             </li>
           )
         })}
