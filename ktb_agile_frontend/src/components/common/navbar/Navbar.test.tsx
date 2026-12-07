@@ -9,7 +9,10 @@ vi.mock('@/config/apiClient', async () => ({
   apiClient: (await import('axios')).default,
 }))
 
-vi.mock('next/navigation', () => ({ usePathname: () => '/pages/items' }))
+vi.mock('next/navigation', () => ({
+  usePathname: () => '/pages/items',
+  useRouter: () => ({ prefetch: vi.fn() }),
+}))
 vi.mock('axios')
 
 function renderNavbar() {
