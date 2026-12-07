@@ -42,6 +42,16 @@ vi.mock('@/components/common/chatbot/ChatbotButton', () => ({
 vi.mock('@/components/common/inquiry/FloatingInquiryButton', () => ({
   default: () => null,
 }))
+// 알림 모달은 첫 화면 뒤에 따로 불러오므로, 불러온 뒤 화면에 뜨는지만 확인합니다.
+vi.mock('@/components/common/modal/NotificationModal', () => ({
+  default: ({ onClose }: { onClose: () => void }) => (
+    <div role="dialog" aria-label="알림 목록">
+      <button type="button" onClick={onClose}>
+        알림 닫기
+      </button>
+    </div>
+  ),
+}))
 vi.mock('@/components/common/item/ItemCard', () => ({
   default: ({ item }: { item: ItemListItem }) => (
     <a
@@ -903,4 +913,18 @@ it('가입한 그룹이 없으면 주소와 마지막 목록에 남은 예전 �
   )
   expect(readLastItemListSession()).toBeNull()
   expect(screen.queryByText('물품 900')).toBeNull()
+})
+
+it('알림 버튼을 누르면 따로 불러온 알림 모달을 열고 닫는다', async () => {
+  await showList(null)
+  const bell = screen.getByRole('button', { name: '알림' })
+  expect(screen.queryByRole('dialog', { name: '알림 목록' })).toBeNull()
+
+  fireEvent.click(bell)
+
+  expect(await screen.findByRole('dialog', { name: '알림 목록' })).toBeDefined()
+  expect(bell.getAttribute('aria-expanded')).toBe('true')
+
+  fireEvent.click(screen.getByRole('button', { name: '알림 닫기' }))
+  expect(screen.queryByRole('dialog', { name: '알림 목록' })).toBeNull()
 })
