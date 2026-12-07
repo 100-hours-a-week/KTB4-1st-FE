@@ -9,6 +9,7 @@ import { fetchItems } from '@/api/items'
 import type { ItemListItem, ItemSort, ItemState } from '@/types/item'
 import { getAccessTokenOrRedirect } from '@/utils/auth'
 import { getAccessToken, getCurrentUserId } from '@/utils/tokenStore'
+import { takeEarlyRequestOr } from './earlyRequest'
 
 export const itemListKeys = {
   all: ['items'] as const,
@@ -103,13 +104,18 @@ export function useItemList(
         throw new Error('로그인이 필요합니다.')
       }
       if (groupId === null) throw new Error('그룹을 선택해주세요.')
-      return fetchItems({
-        groupId,
-        sort,
-        itemState,
-        cursor: pageParam,
-        signal,
-      })
+      const request = () =>
+        fetchItems({
+          groupId,
+          sort,
+          itemState,
+          cursor: pageParam,
+          signal,
+        })
+      // 첫 페이지는 물품 목록 페이지 코드가 먼저 보낸 요청이 있으면 그 결과를 이어받습니다.
+      return pageParam === ''
+        ? takeEarlyRequestOr(queryKey, request)
+        : request()
     },
     getNextPageParam: (lastPage) =>
       lastPage.hasNext && lastPage.nextCursor ? lastPage.nextCursor : undefined,

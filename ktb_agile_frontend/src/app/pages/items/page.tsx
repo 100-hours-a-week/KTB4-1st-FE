@@ -3,6 +3,8 @@
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import {
+  lazy,
+  Suspense,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -12,17 +14,18 @@ import {
   type MouseEvent,
 } from 'react'
 import Navbar from '@/components/common/navbar/Navbar'
+import IntentPrefetchLink from '@/components/common/IntentPrefetchLink'
 import ChatbotButton from '@/components/common/chatbot/ChatbotButton'
 import FloatingInquiryButton from '@/components/common/inquiry/FloatingInquiryButton'
 import ItemCardList from '@/components/item/ItemCardList'
 import ItemAvailableFilterButton from '@/components/item/ItemAvailableFilterButton'
 import ItemSortDropdown from '@/components/item/ItemSortDropdown'
 import Loading from '@/components/common/Loading'
-import NotificationModal from '@/components/common/modal/NotificationModal'
 import { useElasticPull } from '@/hooks/useElasticPull'
 import { useQueryClient } from '@tanstack/react-query'
 import { itemListKeys, useItemList } from '@/queries/itemList'
 import { useJoinedGroups } from '@/queries/joinedGroups'
+import { startItemListRequests } from '@/queries/itemListEarlyRequests'
 import type { JoinedGroupOption } from '@/types/group'
 import type { ItemSort, ItemState } from '@/types/item'
 import { getCurrentGroupId, setCurrentGroupId } from '@/utils/currentGroup'
@@ -34,6 +37,17 @@ import {
   type ItemListSnapshot,
 } from '@/utils/itemListSession'
 import styles from './page.module.css'
+
+// 알림 모달은 종 버튼을 눌러야 쓰므로 첫 화면 JS에서 뺍니다.
+// 불러오는 함수를 하나로 두어야 미리 받은 파일을 그대로 씁니다.
+// import()를 따로 쓰면 같은 내용의 파일이 두 개 생겨 두 번 받습니다.
+const loadNotificationModal = () =>
+  import('@/components/common/modal/NotificationModal')
+const NotificationModal = lazy(loadNotificationModal)
+// 종 버튼을 누르려는 순간 미리 받아, 눌렀을 때 바로 뜨게 합니다.
+function preloadNotificationModal() {
+  void loadNotificationModal()
+}
 
 const toGroupId = (value: unknown) =>
   Number.isSafeInteger(value) && (value as number) > 0
@@ -54,6 +68,10 @@ function readHintGroupId() {
     toGroupId(getCurrentGroupId())
   )
 }
+
+// 이 파일이 실행되는 순간(페이지를 그리기 전) 그룹·물품 첫 요청을 시작합니다.
+// 페이지는 처음에 같은 그룹(readHintGroupId)·정렬·필터로 조회하므로 그 결과를 이어받습니다.
+startItemListRequests(readHintGroupId)
 
 function chooseGroupId(groups: JoinedGroupOption[]) {
   const requestedGroupId = Number(
@@ -415,7 +433,8 @@ export default function ItemList() {
             </Link>
           )}
           <div className={styles.headerActions}>
-            <Link
+            {/* 첫 화면에 항상 보이는 버튼이라, 누르려는 순간에만 검색 페이지를 미리 받습니다. */}
+            <IntentPrefetchLink
               className={styles.iconButton}
               href={searchHref}
               aria-label="물품 검색"
@@ -424,7 +443,7 @@ export default function ItemList() {
                 <circle cx="10.8" cy="10.8" r="6.8" />
                 <path d="m16 16 4.5 4.5" />
               </svg>
-            </Link>
+            </IntentPrefetchLink>
             <button
               className={styles.iconButton}
               type="button"
@@ -433,6 +452,9 @@ export default function ItemList() {
               aria-haspopup="dialog"
               aria-expanded={isNotificationModalOpen}
               onClick={() => setNotificationModalOpen(true)}
+              onTouchStart={preloadNotificationModal}
+              onMouseEnter={preloadNotificationModal}
+              onFocus={preloadNotificationModal}
             >
               <svg viewBox="0 0 24 24" fill="none" aria-hidden="true">
                 <path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9" />
@@ -516,7 +538,9 @@ export default function ItemList() {
       </div>
       <Navbar />
       {isNotificationModalOpen && (
-        <NotificationModal onClose={() => setNotificationModalOpen(false)} />
+        <Suspense fallback={null}>
+          <NotificationModal onClose={() => setNotificationModalOpen(false)} />
+        </Suspense>
       )}
       <FloatingInquiryButton />
       <ChatbotButton />
