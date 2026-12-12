@@ -115,20 +115,21 @@ export default function ItemEditPage() {
         if (image.imageId === undefined) newImages.push(image)
         else imageIds.push(image.imageId)
       }
-      const objectKeys =
-        newImages.length > 0
-          ? await uploadImagesToS3(newImages, context.setImages)
-          : []
-      const imageDetailThumbnails = await uploadItemDetailThumbnails(
-        newImages,
-        objectKeys,
-        context.setImages,
-      )
       const firstImage = context.images[0]
-      const thumbnailObjectKey =
-        firstImage && firstImage.id !== initialImages[0]?.id
-          ? await uploadItemThumbnail(firstImage, context.setImages)
-          : undefined
+      // 새 사진 원본, 상세용 썸네일, 바뀐 대표 사진의 목록용 썸네일을 동시에 올립니다.
+      // 하나라도 실패하면 수정하지 않고, 다시 시도할 때 처음부터 다시 올립니다.
+      const [objectKeys, detailThumbnailObjectKeys, thumbnailObjectKey] =
+        await Promise.all([
+          newImages.length > 0 ? uploadImagesToS3(newImages) : [],
+          newImages.length > 0 ? uploadItemDetailThumbnails(newImages) : [],
+          firstImage && firstImage.id !== initialImages[0]?.id
+            ? uploadItemThumbnail(firstImage)
+            : undefined,
+        ])
+      const imageDetailThumbnails = objectKeys.map((objectKey, index) => ({
+        objectKey,
+        detailThumbnailObjectKey: detailThumbnailObjectKeys[index],
+      }))
       await apiClient.put(
         `${API_BASE_URL}/items/${itemId}`,
         {
