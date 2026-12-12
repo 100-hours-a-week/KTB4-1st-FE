@@ -14,12 +14,8 @@ export type ItemRegisterFormValues = {
 export type SelectedImage = {
   id: string
   file?: File
-  webpFile?: File
   imageId?: number
   preview: string
-  thumbnailObjectKey?: string
-  detailThumbnailObjectKey?: string
-  objectKey?: string
 }
 
 export type ItemDetailThumbnailInput = {
