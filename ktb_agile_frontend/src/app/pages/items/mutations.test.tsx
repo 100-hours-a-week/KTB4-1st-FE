@@ -12,9 +12,10 @@ import ItemDetailsPage from './[itemId]/page'
 import ItemEditPage from './[itemId]/edit/page'
 import ItemRegister from './register/page'
 import {
-  uploadItemDetailThumbnail,
+  uploadItemDetailThumbnails,
   uploadItemThumbnail,
 } from '@/utils/itemThumbnail'
+import { uploadImagesToS3 } from '@/utils/itemImageUpload'
 import type { ItemListItem, SelectedImage } from '@/types/item'
 import { findCachedListThumbnail } from '@/queries/itemList'
 import {
@@ -40,32 +41,17 @@ vi.mock('next/navigation', () => ({
 const formState = vi.hoisted(() => ({
   images: undefined as SelectedImage[] | undefined,
 }))
-vi.mock('@/utils/itemThumbnail', () => {
-  const uploadItemDetailThumbnail = vi.fn(
-    async (image: SelectedImage) => `images/1/detail-${image.id}.webp`,
-  )
-  return {
-    uploadItemThumbnail: vi.fn().mockResolvedValue('images/1/thumb.jpg'),
-    uploadItemDetailThumbnail,
-    // 실제 구현처럼 사진마다 상세용 썸네일을 올려 같은 순서의 objectKey와 연결합니다.
-    uploadItemDetailThumbnails: async (
-      images: SelectedImage[],
-      objectKeys: string[],
-    ) => {
-      const result = []
-      for (const [index, image] of images.entries()) {
-        result.push({
-          objectKey: objectKeys[index],
-          detailThumbnailObjectKey: await uploadItemDetailThumbnail(image),
-        })
-      }
-      return result
-    },
-  }
-})
+vi.mock('@/utils/itemThumbnail', () => ({
+  uploadItemThumbnail: vi.fn().mockResolvedValue('images/1/thumb.jpg'),
+  // 실제 구현처럼 사진과 같은 순서로 상세용 썸네일 objectKey를 돌려줍니다.
+  uploadItemDetailThumbnails: vi.fn(async (images: SelectedImage[]) =>
+    images.map((image) => `images/1/detail-${image.id}.webp`),
+  ),
+}))
 vi.mock('@/utils/itemImageUpload', () => ({
-  uploadImagesToS3: async (images: SelectedImage[]) =>
+  uploadImagesToS3: vi.fn(async (images: SelectedImage[]) =>
     images.map((image) => `images/1/original-${image.id}.webp`),
+  ),
 }))
 vi.mock('@/components/item/ItemRegisterForm', () => ({
   default: ({
@@ -257,7 +243,6 @@ it('등록 시 첫 사진의 별도 썸네일 키를 전송한다', async () => 
   await waitFor(() => expect(router.push).toHaveBeenCalled())
   expect(uploadItemThumbnail).toHaveBeenCalledWith(
     expect.objectContaining({ id: 'new' }),
-    expect.any(Function),
   )
   expect(axios.post).toHaveBeenLastCalledWith(
     expect.stringContaining('/items'),
@@ -266,7 +251,6 @@ it('등록 시 첫 사진의 별도 썸네일 키를 전송한다', async () => 
   )
 })
 it('등록 시 모든 사진의 상세용 썸네일 키를 원본 업로드 결과에 연결해 전송한다', async () => {
-  // 업로드 직후 현재 렌더의 이미지에는 아직 원본 objectKey가 없습니다.
   formState.images = ['third', 'first', 'second'].map((id) => ({
     id,
     preview: id,
@@ -279,7 +263,7 @@ it('등록 시 모든 사진의 상세용 썸네일 키를 원본 업로드 결�
   )
   fireEvent.click(await screen.findByRole('button', { name: '테스트 저장' }))
   await waitFor(() => expect(router.push).toHaveBeenCalledWith('/pages/items'))
-  expect(uploadItemDetailThumbnail).toHaveBeenCalledTimes(3)
+  expect(uploadItemDetailThumbnails).toHaveBeenCalledOnce()
   expect(axios.post).toHaveBeenLastCalledWith(
     expect.stringContaining('/items'),
     expect.objectContaining({
@@ -298,8 +282,33 @@ it('등록 시 모든 사진의 상세용 썸네일 키를 원본 업로드 결�
   )
 })
 
+it('등록 시 원본 업로드를 기다리지 않고 목록용·상세용 썸네일 업로드를 함께 시작한다', async () => {
+  let releaseOriginals = () => {}
+  const originalsReleased = new Promise<void>((resolve) => {
+    releaseOriginals = resolve
+  })
+  vi.mocked(uploadImagesToS3).mockImplementationOnce(async (images) => {
+    await originalsReleased
+    return images.map((image) => `images/1/original-${image.id}.webp`)
+  })
+  vi.spyOn(axios, 'post').mockResolvedValueOnce({ status: 201 })
+  render(
+    <QueryClientProvider client={client}>
+      <ItemRegister />
+    </QueryClientProvider>,
+  )
+  fireEvent.click(await screen.findByRole('button', { name: '테스트 저장' }))
+  await waitFor(() => expect(uploadItemDetailThumbnails).toHaveBeenCalled())
+  expect(uploadItemThumbnail).toHaveBeenCalled()
+  // 원본 업로드가 끝나기 전에는 물품 등록 요청을 보내지 않습니다.
+  expect(axios.post).not.toHaveBeenCalled()
+
+  releaseOriginals()
+  await waitFor(() => expect(router.push).toHaveBeenCalledWith('/pages/items'))
+})
+
 it('상세용 썸네일 업로드에 실패하면 물품 등록 요청을 보내지 않는다', async () => {
-  vi.mocked(uploadItemDetailThumbnail).mockRejectedValueOnce(
+  vi.mocked(uploadItemDetailThumbnails).mockRejectedValueOnce(
     new Error('upload failed'),
   )
   vi.spyOn(console, 'error').mockImplementation(() => {})
@@ -310,7 +319,7 @@ it('상세용 썸네일 업로드에 실패하면 물품 등록 요청을 보내
     </QueryClientProvider>,
   )
   fireEvent.click(await screen.findByRole('button', { name: '테스트 저장' }))
-  await waitFor(() => expect(uploadItemDetailThumbnail).toHaveBeenCalledOnce())
+  await waitFor(() => expect(uploadItemDetailThumbnails).toHaveBeenCalledOnce())
   await waitFor(() => expect(console.error).toHaveBeenCalled())
   expect(post).not.toHaveBeenCalled()
   expect(router.push).not.toHaveBeenCalled()
@@ -344,10 +353,7 @@ it('대표 사진을 다른 기존 사진으로 바꾸면 새 썸네일을 전�
   )
   fireEvent.click(await screen.findByRole('button', { name: '테스트 저장' }))
   await waitFor(() => expect(router.replace).toHaveBeenCalled())
-  expect(uploadItemThumbnail).toHaveBeenCalledWith(
-    formState.images[0],
-    expect.any(Function),
-  )
+  expect(uploadItemThumbnail).toHaveBeenCalledWith(formState.images[0])
   expect(axios.put).toHaveBeenCalledWith(
     expect.any(String),
     expect.objectContaining({
@@ -375,7 +381,7 @@ it('수정 시 새로 추가한 사진은 업로드해 objectKeys와 상세용 �
   )
   // 대표 사진(첫 기존 사진)은 그대로이므로 대표 썸네일은 다시 만들지 않습니다.
   expect(uploadItemThumbnail).not.toHaveBeenCalled()
-  expect(uploadItemDetailThumbnail).toHaveBeenCalledOnce()
+  expect(uploadItemDetailThumbnails).toHaveBeenCalledOnce()
   expect(axios.put).toHaveBeenCalledWith(
     expect.stringContaining('/items/1'),
     expect.objectContaining({
@@ -402,10 +408,7 @@ it('기존 사진을 모두 지우고 새 사진만 남기면 새 첫 사진으�
   )
   fireEvent.click(await screen.findByRole('button', { name: '테스트 저장' }))
   await waitFor(() => expect(router.replace).toHaveBeenCalled())
-  expect(uploadItemThumbnail).toHaveBeenCalledWith(
-    formState.images[0],
-    expect.any(Function),
-  )
+  expect(uploadItemThumbnail).toHaveBeenCalledWith(formState.images[0])
   expect(axios.put).toHaveBeenCalledWith(
     expect.any(String),
     expect.objectContaining({
@@ -426,7 +429,7 @@ it('기존 사진만 수정하면 빈 objectKeys와 상세용 썸네일 목록�
   )
   fireEvent.click(await screen.findByRole('button', { name: '테스트 저장' }))
   await waitFor(() => expect(router.replace).toHaveBeenCalled())
-  expect(uploadItemDetailThumbnail).not.toHaveBeenCalled()
+  expect(uploadItemDetailThumbnails).not.toHaveBeenCalled()
   expect(axios.put).toHaveBeenCalledWith(
     expect.any(String),
     expect.objectContaining({
@@ -440,7 +443,7 @@ it('기존 사진만 수정하면 빈 objectKeys와 상세용 썸네일 목록�
 
 it('새 사진 업로드 요청이 실패하면 수정 요청을 보내지 않고 공통 실패 안내를 보여 준다', async () => {
   formState.images = [{ id: 'added', preview: 'data:image/png;base64,added' }]
-  vi.mocked(uploadItemDetailThumbnail).mockRejectedValueOnce(
+  vi.mocked(uploadItemDetailThumbnails).mockRejectedValueOnce(
     new AxiosError('Request failed with status code 500'),
   )
   const put = vi.spyOn(axios, 'put')
