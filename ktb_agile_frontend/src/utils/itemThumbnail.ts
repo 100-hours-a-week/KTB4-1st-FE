@@ -1,9 +1,6 @@
-import axios from 'axios'
-import { apiClient } from '@/config/apiClient'
 import { createThumbnail, type ThumbnailOptions } from './thumbnail'
-import type { Dispatch, SetStateAction } from 'react'
-import { API_BASE_URL } from '@/config/api'
-import type { ItemDetailThumbnailInput, SelectedImage } from '@/types/item'
+import type { SelectedImage } from '@/types/item'
+import { uploadFilesToS3 } from './s3Upload'
 
 // 목록의 112px 이미지에 2배 밀도를 확보하고 원본 비율을 유지합니다.
 export const ITEM_THUMBNAIL_MAX_SIZE = 224
@@ -25,99 +22,37 @@ export async function createItemThumbnail(
   })
 }
 
+// 목록용 썸네일(대표 사진 1장)을 만들어 올립니다.
 export async function uploadItemThumbnail(
   image: SelectedImage,
-  setImages: Dispatch<SetStateAction<SelectedImage[]>>,
 ): Promise<string> {
-  return uploadThumbnail(image, setImages, 'thumbnailObjectKey', {
-    maxSize: ITEM_THUMBNAIL_MAX_SIZE,
-    quality: ITEM_THUMBNAIL_QUALITY,
-    fileName: 'item-thumbnail.webp',
-  })
+  const thumbnail = await createItemThumbnail(await readSource(image))
+  const [objectKey] = await uploadFilesToS3([thumbnail])
+  return objectKey
 }
 
-export async function uploadItemDetailThumbnail(
-  image: SelectedImage,
-  setImages: Dispatch<SetStateAction<SelectedImage[]>>,
-): Promise<string> {
-  return uploadThumbnail(image, setImages, 'detailThumbnailObjectKey', {
-    maxSize: ITEM_DETAIL_THUMBNAIL_MAX_SIZE,
-    quality: ITEM_DETAIL_THUMBNAIL_QUALITY,
-    fileName: 'item-detail-thumbnail.webp',
-  })
-}
-
-// 원본 업로드 결과는 현재 렌더의 images에 아직 반영되지 않을 수 있습니다.
-// 같은 순서로 받은 objectKeys를 사용해 사진과 상세용 썸네일을 연결합니다.
+// 모든 사진의 상세용 썸네일을 동시에 만들고, 업로드 URL을 한 번에 받아 동시에 올립니다.
+// 돌려주는 objectKey는 images와 같은 순서입니다.
 export async function uploadItemDetailThumbnails(
   images: SelectedImage[],
-  objectKeys: string[],
-  setImages: Dispatch<SetStateAction<SelectedImage[]>>,
-): Promise<ItemDetailThumbnailInput[]> {
-  const imageDetailThumbnails: ItemDetailThumbnailInput[] = []
-  for (const [index, image] of images.entries()) {
-    const detailThumbnailObjectKey = await uploadItemDetailThumbnail(
-      image,
-      setImages,
-    )
-    imageDetailThumbnails.push({
-      objectKey: objectKeys[index],
-      detailThumbnailObjectKey,
-    })
-  }
-  return imageDetailThumbnails
-}
-
-async function uploadThumbnail(
-  image: SelectedImage,
-  setImages: Dispatch<SetStateAction<SelectedImage[]>>,
-  keyField: 'thumbnailObjectKey' | 'detailThumbnailObjectKey',
-  options: ThumbnailOptions,
-): Promise<string> {
-  const existingKey = image[keyField]
-  if (existingKey) return existingKey
-  let source: Blob
-  if (image.file) {
-    source = image.file
-  } else {
-    // 수정 화면의 기존 이미지도 원본을 교체하지 않고 별도 썸네일만 생성합니다.
-    const response = await fetch(image.preview)
-    if (!response.ok)
-      throw new Error('썸네일용 원본 이미지를 불러오지 못했습니다.')
-    source = await response.blob()
-  }
-  const thumbnail = await createItemThumbnail(source, options)
-  const response = await apiClient.post<{
-    data: {
-      uploadUrl: string
-      objectKey: string
-      requiredHeaders: Record<string, string>
-    }[]
-  }>(
-    `${API_BASE_URL}/images/presigned-urls`,
-    {
-      images: [{ contentType: thumbnail.type }],
-    },
-    {
-      headers: {
-        'Content-Type': 'application/json',
-        Accept: 'application/json',
-      },
-    },
-  )
-  if (response.data.data.length !== 1)
-    throw new Error('썸네일 업로드 URL을 발급받지 못했습니다.')
-  const upload = response.data.data[0]
-  await axios.put(upload.uploadUrl, thumbnail, {
-    headers: upload.requiredHeaders,
-  })
-  // 등록 요청이 실패해도 업로드에 성공한 썸네일은 재사용합니다.
-  setImages((current) =>
-    current.map((entry) =>
-      entry.id === image.id
-        ? { ...entry, [keyField]: upload.objectKey }
-        : entry,
+): Promise<string[]> {
+  const thumbnails = await Promise.all(
+    images.map(async (image) =>
+      createItemThumbnail(await readSource(image), {
+        maxSize: ITEM_DETAIL_THUMBNAIL_MAX_SIZE,
+        quality: ITEM_DETAIL_THUMBNAIL_QUALITY,
+        fileName: 'item-detail-thumbnail.webp',
+      }),
     ),
   )
-  return upload.objectKey
+  return uploadFilesToS3(thumbnails)
+}
+
+async function readSource(image: SelectedImage): Promise<Blob> {
+  if (image.file) return image.file
+  // 수정 화면의 기존 이미지도 원본을 교체하지 않고 별도 썸네일만 생성합니다.
+  const response = await fetch(image.preview)
+  if (!response.ok)
+    throw new Error('썸네일용 원본 이미지를 불러오지 못했습니다.')
+  return response.blob()
 }

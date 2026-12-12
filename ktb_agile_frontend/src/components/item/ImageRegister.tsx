@@ -122,7 +122,7 @@ export default function ImageRegister({
     setImageError('')
 
     try {
-      const objectKeys = await uploadImagesToS3(images, setImages)
+      const objectKeys = await uploadImagesToS3(images)
       const analysis = await requestAIAnalysis(objectKeys)
 
       if (!analysis.isAppropriate) {

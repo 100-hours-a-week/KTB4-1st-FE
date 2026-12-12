@@ -60,7 +60,7 @@ function ItemRegisterContent() {
 
   async function handleItemSubmit(
     values: ItemRegisterFormValues,
-    { images, setImages }: ItemRegisterSubmitContext,
+    { images }: ItemRegisterSubmitContext,
   ) {
     if (isSubmitting) return
     if (!getAccessTokenOrRedirect(router)) return
@@ -68,16 +68,18 @@ function ItemRegisterContent() {
     setIsSubmitting(true)
 
     try {
-      // 이미 업로드한 사진은 다시 올리지 않고 objectKey만 가져옵니다.
-      const objectKeys = await uploadImagesToS3(images, setImages)
-
-      const thumbnailObjectKey = await uploadItemThumbnail(images[0], setImages)
-
-      const imageDetailThumbnails = await uploadItemDetailThumbnails(
-        images,
-        objectKeys,
-        setImages,
-      )
+      // 원본, 목록용 썸네일, 상세용 썸네일은 서로 기다릴 필요가 없어 동시에 올립니다.
+      // 하나라도 실패하면 등록하지 않고, 다시 시도할 때 처음부터 다시 올립니다.
+      const [objectKeys, thumbnailObjectKey, detailThumbnailObjectKeys] =
+        await Promise.all([
+          uploadImagesToS3(images),
+          uploadItemThumbnail(images[0]),
+          uploadItemDetailThumbnails(images),
+        ])
+      const imageDetailThumbnails = objectKeys.map((objectKey, index) => ({
+        objectKey,
+        detailThumbnailObjectKey: detailThumbnailObjectKeys[index],
+      }))
 
       await apiClient.post(
         `${API_BASE_URL}/items`,

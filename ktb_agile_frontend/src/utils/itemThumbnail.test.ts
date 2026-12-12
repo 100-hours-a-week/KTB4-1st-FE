@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import axios from 'axios'
 import {
   createItemThumbnail,
-  uploadItemDetailThumbnail,
+  uploadItemDetailThumbnails,
   uploadItemThumbnail,
 } from './itemThumbnail'
 import { createThumbnail } from './thumbnail'
@@ -126,117 +126,40 @@ it('변환 실패 시 비트맵을 해제한다', async () => {
   )
   expect(bitmap.close).toHaveBeenCalledOnce()
 })
-it.each(['image/webp'])(
-  '%s 형식으로 업로드하고 재시도에서는 업로드를 생략한다',
-  async (contentType) => {
-    vi.spyOn(HTMLCanvasElement.prototype, 'toBlob').mockImplementation(
-      (callback) => callback(new Blob(['thumbnail'], { type: contentType })),
-    )
-    const extension = contentType === 'image/webp' ? 'webp' : 'jpg'
-    const post = vi.spyOn(axios, 'post').mockResolvedValue({
-      data: {
-        data: [
-          {
-            uploadUrl: 'https://s3.example/thumbnail',
-            objectKey: `images/1/thumb.${extension}`,
-            requiredHeaders: { 'Content-Type': contentType },
-          },
-        ],
-      },
-    })
-    const put = vi.spyOn(axios, 'put').mockResolvedValue({})
-    let images: SelectedImage[] = [
-      {
-        id: 'first',
-        preview: 'preview',
-        file: new File(['original'], 'original.png'),
-        objectKey: 'images/1/original.png',
-      },
-    ]
-    const setImages = vi.fn((update) => {
-      images = typeof update === 'function' ? update(images) : update
-    })
-    await uploadItemThumbnail(images[0], setImages)
-    expect(images[0].objectKey).toBe('images/1/original.png')
-    expect(images[0].thumbnailObjectKey).toBe(`images/1/thumb.${extension}`)
-    expect(post).toHaveBeenCalledWith(
-      expect.stringContaining('/images/presigned-urls'),
-      { images: [{ contentType }] },
-      expect.anything(),
-    )
-    expect(put).toHaveBeenCalledWith(
-      'https://s3.example/thumbnail',
-      expect.objectContaining({
-        name: `item-thumbnail.${extension}`,
-        type: contentType,
-      }),
-      { headers: { 'Content-Type': contentType } },
-    )
-    await uploadItemThumbnail(images[0], setImages)
-    expect(post).toHaveBeenCalledOnce()
-    expect(put).toHaveBeenCalledOnce()
-  },
-)
-it('기존 대표 이미지로 바뀌면 URL에서 원본을 읽어 썸네일을 만든다', async () => {
-  const original = new Blob(['original'])
-  const fetchMock = vi
-    .fn()
-    .mockResolvedValue({ ok: true, blob: async () => original })
-  vi.stubGlobal('fetch', fetchMock)
-  vi.spyOn(axios, 'post').mockResolvedValue({
+function mockPresignedUrls() {
+  return vi.spyOn(axios, 'post').mockImplementation(async (_url, body) => ({
     data: {
-      data: [{ uploadUrl: 'upload', objectKey: 'thumb', requiredHeaders: {} }],
-    },
-  })
-  vi.spyOn(axios, 'put').mockResolvedValue({})
-  await uploadItemThumbnail(
-    { id: 'existing', imageId: 2, preview: 'https://s3.example/original' },
-    vi.fn(),
-  )
-  expect(fetchMock).toHaveBeenCalledWith('https://s3.example/original')
-  expect(createImageBitmap).toHaveBeenCalledWith(original)
-})
-
-it('모든 사진의 상세용 썸네일을 1280px, 화질 0.6으로 생성하고 목록용 키와 별도로 기억한다', async () => {
-  let images: SelectedImage[] = ['first', 'second', 'third'].map((id) => ({
-    id,
-    preview: id,
-    file: new File([id], `${id}.png`, { type: 'image/png' }),
-    objectKey: `images/1/${id}.webp`,
-    ...(id === 'first' ? { thumbnailObjectKey: 'images/1/list.webp' } : {}),
-  }))
-  const post = vi.spyOn(axios, 'post').mockImplementation(async () => ({
-    data: {
-      data: [
-        {
-          uploadUrl: `https://s3.example/detail-${post.mock.calls.length}`,
-          objectKey: `images/1/detail-${post.mock.calls.length}.webp`,
-          requiredHeaders: {
-            'Content-Type': 'image/webp',
-            'x-amz-tagging': 'pending=true',
-          },
+      data: (body as { images: unknown[] }).images.map((_, index) => ({
+        uploadUrl: `https://s3.example/upload-${index + 1}`,
+        objectKey: `images/1/key-${index + 1}.webp`,
+        requiredHeaders: {
+          'Content-Type': 'image/webp',
+          'x-amz-tagging': 'pending=true',
         },
-      ],
+      })),
     },
   }))
+}
+
+it('목록용 썸네일을 WebP로 올리고, 다시 시도하면 처음부터 다시 올린다', async () => {
+  const post = mockPresignedUrls()
   const put = vi.spyOn(axios, 'put').mockResolvedValue({})
-  const setImages = vi.fn((update) => {
-    images = typeof update === 'function' ? update(images) : update
-  })
-  for (const image of images) {
-    await uploadItemDetailThumbnail(image, setImages)
+  const image: SelectedImage = {
+    id: 'first',
+    preview: 'preview',
+    file: new File(['original'], 'original.png'),
   }
-  expect(drawImage).toHaveBeenCalledTimes(3)
-  expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 1280, 960)
-  expect(HTMLCanvasElement.prototype.toBlob).toHaveBeenCalledWith(
-    expect.any(Function),
-    'image/webp',
-    0.6,
+
+  await expect(uploadItemThumbnail(image)).resolves.toBe('images/1/key-1.webp')
+  expect(post).toHaveBeenCalledWith(
+    expect.stringContaining('/images/presigned-urls'),
+    { images: [{ contentType: 'image/webp' }] },
+    expect.anything(),
   )
   expect(put).toHaveBeenCalledWith(
-    'https://s3.example/detail-1',
+    'https://s3.example/upload-1',
     expect.objectContaining({
-      name: 'item-detail-thumbnail.webp',
+      name: 'item-thumbnail.webp',
       type: 'image/webp',
     }),
     {
@@ -246,34 +169,84 @@ it('모든 사진의 상세용 썸네일을 1280px, 화질 0.6으로 생성하�
       },
     },
   )
-  expect(images[0].thumbnailObjectKey).toBe('images/1/list.webp')
-  expect(images.map((image) => image.detailThumbnailObjectKey)).toEqual([
-    'images/1/detail-1.webp',
-    'images/1/detail-2.webp',
-    'images/1/detail-3.webp',
-  ])
-  for (const image of images) {
-    await uploadItemDetailThumbnail(image, setImages)
-  }
-  expect(post).toHaveBeenCalledTimes(3)
-  expect(put).toHaveBeenCalledTimes(3)
+
+  await uploadItemThumbnail(image)
+  expect(post).toHaveBeenCalledTimes(2)
+  expect(put).toHaveBeenCalledTimes(2)
 })
 
-it('상세용 업로드 실패 시 키를 저장하지 않아 다시 시도할 수 있다', async () => {
-  const image: SelectedImage = {
-    id: 'first',
-    preview: 'preview',
-    file: new File(['original'], 'original.png'),
-  }
-  vi.spyOn(axios, 'post').mockResolvedValue({
-    data: {
-      data: [{ uploadUrl: 'upload', objectKey: 'detail', requiredHeaders: {} }],
-    },
+it('기존 대표 이미지로 바뀌면 URL에서 원본을 읽어 썸네일을 만든다', async () => {
+  const original = new Blob(['original'])
+  const fetchMock = vi
+    .fn()
+    .mockResolvedValue({ ok: true, blob: async () => original })
+  vi.stubGlobal('fetch', fetchMock)
+  mockPresignedUrls()
+  vi.spyOn(axios, 'put').mockResolvedValue({})
+  await uploadItemThumbnail({
+    id: 'existing',
+    imageId: 2,
+    preview: 'https://s3.example/original',
   })
-  vi.spyOn(axios, 'put').mockRejectedValue(new Error('upload failed'))
-  const setImages = vi.fn()
-  await expect(uploadItemDetailThumbnail(image, setImages)).rejects.toThrow(
+  expect(fetchMock).toHaveBeenCalledWith('https://s3.example/original')
+  expect(createImageBitmap).toHaveBeenCalledWith(original)
+})
+
+it('모든 사진의 상세용 썸네일을 1280px, 화질 0.6으로 만들고 URL을 한 번에 받아 동시에 올린다', async () => {
+  const images: SelectedImage[] = ['first', 'second', 'third'].map((id) => ({
+    id,
+    preview: id,
+    file: new File([id], `${id}.png`, { type: 'image/png' }),
+  }))
+  const post = mockPresignedUrls()
+  // 모든 PUT이 시작될 때까지 응답을 붙잡아, 차례로 올리면 테스트가 끝나지 않게 한다.
+  let releaseUploads = () => {}
+  const uploadsReleased = new Promise<void>((resolve) => {
+    releaseUploads = resolve
+  })
+  const put = vi.spyOn(axios, 'put').mockImplementation(async () => {
+    if (put.mock.calls.length === images.length) releaseUploads()
+    await uploadsReleased
+    return {}
+  })
+
+  await expect(uploadItemDetailThumbnails(images)).resolves.toEqual([
+    'images/1/key-1.webp',
+    'images/1/key-2.webp',
+    'images/1/key-3.webp',
+  ])
+  expect(drawImage).toHaveBeenCalledTimes(3)
+  expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, 1280, 960)
+  expect(HTMLCanvasElement.prototype.toBlob).toHaveBeenCalledWith(
+    expect.any(Function),
+    'image/webp',
+    0.6,
+  )
+  expect(post).toHaveBeenCalledOnce()
+  expect(post).toHaveBeenCalledWith(
+    expect.stringContaining('/images/presigned-urls'),
+    { images: Array(3).fill({ contentType: 'image/webp' }) },
+    expect.anything(),
+  )
+  expect(put).toHaveBeenCalledTimes(3)
+  expect(put).toHaveBeenCalledWith(
+    'https://s3.example/upload-3',
+    expect.objectContaining({ name: 'item-detail-thumbnail.webp' }),
+    expect.anything(),
+  )
+})
+
+it('상세용 썸네일 중 하나라도 업로드에 실패하면 전체가 실패한다', async () => {
+  mockPresignedUrls()
+  vi.spyOn(axios, 'put')
+    .mockResolvedValueOnce({})
+    .mockRejectedValueOnce(new Error('upload failed'))
+  const images: SelectedImage[] = ['first', 'second'].map((id) => ({
+    id,
+    preview: id,
+    file: new File([id], `${id}.png`),
+  }))
+  await expect(uploadItemDetailThumbnails(images)).rejects.toThrow(
     'upload failed',
   )
-  expect(setImages).not.toHaveBeenCalled()
 })
